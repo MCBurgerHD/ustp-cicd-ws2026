@@ -1,0 +1,19 @@
+{
+  "version": "0.2",
+  "language": "en",
+  "files": [
+    "**/*.md"
+  ],
+  "words": [
+    "vscode",
+    "github",
+    "dependabot",
+    "workflow",
+    "workflows",
+    "nodejs",
+    "npm",
+    "tetris",
+    "cicd",
+    "ustp"
+  ]
+}
