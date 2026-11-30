@@ -29,3 +29,40 @@ npm run preview
 | Restart after game over | Enter |
 
 On small screens, use the touch controls below the board. The game includes a seven-piece randomizer, a ghost piece, a hold slot, a five-piece preview, level progression, and a locally saved high score.
+
+## CI/CD Overview
+
+### Build Workflow
+
+Runs on:
+
+- Pull Requests
+- Pushes to main
+
+Performs:
+
+- Dependency installation
+- Linting
+- Unit tests
+- Production build
+- Artifact upload
+
+### Publish Workflow
+
+Can be triggered manually and:
+
+- Downloads build artifacts
+- Publishes the application to GitHub Pages
+
+### Release Workflow
+
+Runs when a version tag is pushed:
+
+```text
+vX.X.X
+```
+
+Creates a GitHub Release with:
+
+- Generated release notes
+- Build artifact attachment
