@@ -3,6 +3,7 @@ name: Daily AI Game Developer
 on:
   schedule:
     - cron: "0 3 * * *"
+
   workflow_dispatch:
 
 permissions:
@@ -32,12 +33,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install
 
-      - name: Run AI developer
+      - name: Run AI Developer
         uses: openai/codex-action@v1
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
@@ -84,6 +84,7 @@ jobs:
         id: changes
         run: |
           git add -N .
+
           if git diff --name-only | grep -E \
             '(^\.github/|^package(-lock)?\.json$|^\.env|secret|credential)'; then
             echo "Forbidden file modified"
