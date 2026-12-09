@@ -1,0 +1,130 @@
+name: Daily AI Game Developer
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-ai
+  cancel-in-progress: false
+
+jobs:
+  improve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 30
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run AI developer
+        uses: openai/codex-action@v1
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          sandbox: workspace-write
+          prompt: |
+            You are an autonomous senior TypeScript
+            game developer working on Vector Blocks,
+            a browser-based Tetris game.
+
+            Your mission:
+            Improve this game every day.
+
+            Analyze:
+            - Game mechanics
+            - UI and animations
+            - Mobile controls
+            - Performance
+            - Accessibility
+            - Existing bugs
+            - Recent git history
+
+            Choose ONE meaningful improvement.
+
+            Implement the improvement directly.
+
+            Requirements:
+            - Preserve existing functionality.
+            - Follow existing TypeScript conventions.
+            - Add or update tests when appropriate.
+            - Do not modify package dependencies.
+            - Never modify .github files.
+            - Never access secrets or credentials.
+            - Avoid repeating previous improvements.
+            - Keep changes small and focused.
+
+            Do not commit or push changes.
+
+      - name: Validate changes
+        run: |
+          npm run build
+          npm test -- --run
+
+      - name: Check allowed changes
+        id: changes
+        run: |
+          git add -N .
+          if git diff --name-only | grep -E \
+            '(^\.github/|^package(-lock)?\.json$|^\.env|secret|credential)'; then
+            echo "Forbidden file modified"
+            exit 1
+          fi
+
+          if git diff --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create Pull Request
+        if: steps.changes.outputs.changed == 'true'
+        id: pr
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: ai/daily-improvement
+          delete-branch: true
+          title: "Daily Game Improvement"
+          commit-message: "feat: autonomous game improvement"
+          body: |
+            ## Autonomous AI Improvement
+
+            Codex analyzed Vector Blocks and
+            implemented a game improvement.
+
+            Validation:
+            - TypeScript/Vite build passed
+            - Vitest tests passed
+
+            Generated automatically by GitHub Actions.
+
+      - name: Enable automatic merge
+        if: steps.pr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
+        run: |
+          gh pr merge "$PR_NUMBER" \
+            --auto \
+            --squash \
+            --delete-branch
