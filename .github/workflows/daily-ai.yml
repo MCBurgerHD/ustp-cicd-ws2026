@@ -7,7 +7,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 
 concurrency:
   group: daily-ai
@@ -16,17 +17,13 @@ concurrency:
 jobs:
   improve:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-
-    permissions:
-      contents: write
-      pull-requests: write
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 30
+          fetch-depth: 15
           persist-credentials: false
 
       - name: Setup Node.js
@@ -35,70 +32,208 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --no-package-lock
 
-      - name: Run AI Developer
-        uses: openai/codex-action@v1
-        with:
-          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
-          sandbox: workspace-write
-          prompt: |
-            You are an autonomous senior TypeScript
-            game developer working on Vector Blocks,
-            a browser-based Tetris game.
-
-            Your mission:
-            Improve this game every day.
-
-            Analyze:
-            - Game mechanics
-            - UI and animations
-            - Mobile controls
-            - Performance
-            - Accessibility
-            - Existing bugs
-            - Recent git history
-
-            Choose ONE meaningful improvement.
-
-            Implement the improvement directly.
-
-            Requirements:
-            - Preserve existing functionality.
-            - Follow existing TypeScript conventions.
-            - Add or update tests when appropriate.
-            - Do not modify package dependencies.
-            - Never modify .github files.
-            - Never access secrets or credentials.
-            - Avoid repeating previous improvements.
-            - Keep changes small and focused.
-
-            Do not commit or push changes.
-
-      - name: Validate changes
+      - name: Generate AI improvement
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          npm run build
-          npm test -- --run
+          python3 <<'PY'
+          import os
+          import json
+          import pathlib
+          import subprocess
+          import urllib.request
 
-      - name: Check allowed changes
-        id: changes
+          root = pathlib.Path(".")
+          files = []
+
+          for path in root.rglob("*"):
+              if not path.is_file():
+                  continue
+
+              if any(p in path.parts for p in [
+                  ".git", ".github", "node_modules",
+                  "dist", "coverage"
+              ]):
+                  continue
+
+              if path.suffix not in [
+                  ".ts", ".tsx", ".css", ".html"
+              ]:
+                  continue
+
+              if path.stat().st_size > 30000:
+                  continue
+
+              files.append(path)
+
+          files = sorted(files)[:30]
+
+          context = ""
+
+          for path in files:
+              context += (
+                  f"\nFILE: {path}\n"
+                  + path.read_text(errors="replace")
+                  + "\n"
+              )
+
+          history = subprocess.run(
+              ["git", "log", "-8", "--oneline"],
+              capture_output=True,
+              text=True
+          ).stdout
+
+          prompt = f"""
+          You are a senior TypeScript game developer.
+
+          Project: Vector Blocks, a Tetris webgame.
+
+          Improve the game with ONE meaningful change.
+
+          Priorities:
+          - Gameplay improvements
+          - Bug fixes
+          - Animations
+          - Mobile responsiveness
+          - Accessibility
+          - Performance
+
+          Rules:
+          - Preserve existing features.
+          - Make a small, focused improvement.
+          - Do not change dependencies.
+          - Do not modify workflows.
+          - Do not modify secrets.
+          - Avoid repeating recent improvements.
+          - Modify existing source files only.
+          - Return ONLY a valid unified git diff.
+          - No Markdown code fences.
+          - Use standard git diff headers.
+          - Do not include explanations.
+
+          Recent commits:
+          {history}
+
+          Project files:
+          {context}
+          """
+
+          key = os.environ["GEMINI_API_KEY"]
+
+          url = (
+              "https://generativelanguage.googleapis.com/"
+              "v1beta/models/gemini-3.8-flash:"
+              "generateContent"
+          )
+
+          payload = {
+              "contents": [{
+                  "parts": [{"text": prompt}]
+              }],
+              "generationConfig": {
+                  "temperature": 0.3,
+                  "maxOutputTokens": 8192
+              }
+          }
+
+          request = urllib.request.Request(
+              url,
+              data=json.dumps(payload).encode(),
+              headers={
+                  "Content-Type": "application/json",
+                  "x-goog-api-key": key
+              }
+          )
+
+          with urllib.request.urlopen(
+              request, timeout=120
+          ) as response:
+              result = json.load(response)
+
+          text = "".join(
+              part.get("text", "")
+              for candidate in result.get("candidates", [])
+              for part in candidate.get(
+                  "content", {}
+              ).get("parts", [])
+          )
+
+          text = text.strip()
+
+          if text.startswith("```"):
+              text = text.split("\n", 1)[1]
+              text = text.rsplit("```", 1)[0]
+
+          if not text.startswith("diff --git "):
+              raise SystemExit(
+                  "AI did not return a valid git diff"
+              )
+
+          pathlib.Path("/tmp/ai.patch").write_text(text)
+
+          print("AI improvement generated")
+          PY
+
+      - name: Apply AI improvement safely
         run: |
-          git add -N .
+          python3 <<'PY'
+          import pathlib
+          import subprocess
 
-          if git diff --name-only | grep -E \
-            '(^\.github/|^package(-lock)?\.json$|^\.env|secret|credential)'; then
-            echo "Forbidden file modified"
-            exit 1
-          fi
+          patch = pathlib.Path(
+              "/tmp/ai.patch"
+          ).read_text()
 
-          if git diff --quiet; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+          result = subprocess.run(
+              ["git", "apply", "--check", "/tmp/ai.patch"],
+              capture_output=True,
+              text=True
+          )
+
+          if result.returncode != 0:
+              raise SystemExit(
+                  "Patch validation failed: " + result.stderr
+              )
+
+          subprocess.run(
+              ["git", "apply", "/tmp/ai.patch"],
+              check=True
+          )
+
+          changed = subprocess.check_output(
+              ["git", "diff", "--name-only"],
+              text=True
+          ).splitlines()
+
+          allowed = {".ts", ".tsx", ".css", ".html"}
+
+          for name in changed:
+              path = pathlib.Path(name)
+
+              if (
+                  path.suffix not in allowed
+                  or ".github" in path.parts
+                  or path.name.startswith(".env")
+              ):
+                  raise SystemExit(
+                      f"Forbidden change: {name}"
+                  )
+
+          if not changed:
+              raise SystemExit("No files changed")
+
+          print("Changed files:", changed)
+          PY
+
+      - name: Build game
+        run: npm run build
+
+      - name: Run tests
+        run: npm test -- --run
 
       - name: Create Pull Request
-        if: steps.changes.outputs.changed == 'true'
         id: pr
         uses: peter-evans/create-pull-request@v7
         with:
@@ -106,20 +241,20 @@ jobs:
           branch: ai/daily-improvement
           delete-branch: true
           title: "Daily Game Improvement"
-          commit-message: "feat: autonomous game improvement"
+          commit-message: "feat: daily AI game improvement"
           body: |
-            ## Autonomous AI Improvement
+            ## Autonomous Gemini Improvement
 
-            Codex analyzed Vector Blocks and
-            implemented a game improvement.
+            Gemini generated a focused improvement
+            for Vector Blocks.
 
             Validation:
-            - TypeScript/Vite build passed
-            - Vitest tests passed
+            - Build passed
+            - Vitest passed
 
-            Generated automatically by GitHub Actions.
+            Automatically generated.
 
-      - name: Enable automatic merge
+      - name: Enable auto merge
         if: steps.pr.outputs.pull-request-number != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
