@@ -17,7 +17,7 @@ concurrency:
 jobs:
   improve:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -44,6 +44,9 @@ jobs:
           import pathlib
           import subprocess
           import urllib.request
+          import urllib.error
+          import socket
+          import time
 
           root = pathlib.Path(".")
           files = []
@@ -147,14 +150,77 @@ jobs:
               }
           )
 
-          with urllib.request.urlopen(
-              request, timeout=120
-          ) as response:
-              result = json.load(response)
+          result = None
+
+          for attempt in range(1, 4):
+              try:
+                  print(
+                      f"Gemini API attempt {attempt}/3",
+                      flush=True
+                  )
+
+                  with urllib.request.urlopen(
+                      request,
+                      timeout=300
+                  ) as response:
+                      result = json.load(response)
+
+                  print(
+                      "Gemini responded successfully!",
+                      flush=True
+                  )
+                  break
+
+              except urllib.error.HTTPError as e:
+                  error = e.read().decode(
+                      errors="replace"
+                  )
+
+                  print(
+                      f"HTTP error {e.code}: {error[:1000]}",
+                      flush=True
+                  )
+
+                  if e.code not in (
+                      429, 500, 502, 503, 504
+                  ):
+                      raise
+
+                  if attempt == 3:
+                      raise
+
+              except (
+                  TimeoutError,
+                  socket.timeout,
+                  urllib.error.URLError
+              ) as e:
+                  print(
+                      f"Connection error: {e}",
+                      flush=True
+                  )
+
+                  if attempt == 3:
+                      raise
+
+              wait = 15 * attempt
+
+              print(
+                  f"Retrying in {wait} seconds...",
+                  flush=True
+              )
+
+              time.sleep(wait)
+
+          if result is None:
+              raise SystemExit(
+                  "Gemini API failed after 3 attempts"
+              )
 
           text = "".join(
               part.get("text", "")
-              for candidate in result.get("candidates", [])
+              for candidate in result.get(
+                  "candidates", []
+              )
               for part in candidate.get(
                   "content", {}
               ).get("parts", [])
@@ -171,9 +237,14 @@ jobs:
                   "AI did not return a valid git diff"
               )
 
-          pathlib.Path("/tmp/ai.patch").write_text(text)
+          pathlib.Path(
+              "/tmp/ai.patch"
+          ).write_text(text)
 
-          print("AI improvement generated")
+          print(
+              "AI improvement generated",
+              flush=True
+          )
           PY
 
       - name: Apply AI improvement safely
@@ -187,27 +258,39 @@ jobs:
           ).read_text()
 
           result = subprocess.run(
-              ["git", "apply", "--check", "/tmp/ai.patch"],
+              [
+                  "git", "apply", "--check",
+                  "/tmp/ai.patch"
+              ],
               capture_output=True,
               text=True
           )
 
           if result.returncode != 0:
               raise SystemExit(
-                  "Patch validation failed: " + result.stderr
+                  "Patch validation failed: "
+                  + result.stderr
               )
 
           subprocess.run(
-              ["git", "apply", "/tmp/ai.patch"],
+              [
+                  "git", "apply",
+                  "/tmp/ai.patch"
+              ],
               check=True
           )
 
           changed = subprocess.check_output(
-              ["git", "diff", "--name-only"],
+              [
+                  "git", "diff",
+                  "--name-only"
+              ],
               text=True
           ).splitlines()
 
-          allowed = {".ts", ".tsx", ".css", ".html"}
+          allowed = {
+              ".ts", ".tsx", ".css", ".html"
+          }
 
           for name in changed:
               path = pathlib.Path(name)
@@ -222,9 +305,13 @@ jobs:
                   )
 
           if not changed:
-              raise SystemExit("No files changed")
+              raise SystemExit(
+                  "No files changed"
+              )
 
-          print("Changed files:", changed)
+          print(
+              "Changed files:", changed
+          )
           PY
 
       - name: Build game
