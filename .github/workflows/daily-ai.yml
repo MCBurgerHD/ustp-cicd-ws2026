@@ -19,13 +19,13 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 30
           persist-credentials: false
 
-      - name: Setup Node
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -33,7 +33,7 @@ jobs:
       - name: Install dependencies
         run: npm install --no-package-lock
 
-      - name: Run Gemini AI Agent
+      - name: Generate AI improvement
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -45,6 +45,7 @@ jobs:
           import subprocess
           import urllib.request
           import urllib.error
+          import socket
 
           root = pathlib.Path.cwd().resolve()
           key = os.environ.get("GEMINI_API_KEY")
@@ -52,7 +53,6 @@ jobs:
           if not key:
               raise SystemExit("Missing GEMINI_API_KEY")
 
-          # Only use existing tracked source files.
           tracked = subprocess.check_output(
               ["git", "ls-files", "-z"]
           ).decode().split("\0")
@@ -88,9 +88,7 @@ jobs:
                   "No suitable source files found"
               )
 
-          # Rotate files between days.
           day = int(time.time() // 86400)
-
           selected = sorted(files)[day % len(files)]
 
           path = root / selected
@@ -111,35 +109,30 @@ jobs:
 
           Project: Vector Blocks, a browser Tetris game.
 
-          Improve the following source file.
-
-          Implement exactly ONE small, useful improvement.
+          Implement ONE meaningful improvement.
 
           Priorities:
-          - Fix bugs
-          - Improve gameplay
-          - Improve controls
-          - Improve animations
-          - Improve accessibility
-          - Improve performance
+          1. Fix bugs
+          2. Improve gameplay
+          3. Improve controls
+          4. Improve animations
+          5. Improve accessibility
+          6. Improve performance
 
-          Rules:
+          Requirements:
           - Preserve existing functionality.
-          - Make a small change.
-          - Do not modify dependencies.
+          - Keep changes small and focused.
+          - Do not change dependencies.
           - Do not add imports.
-          - Do not modify other files.
-          - Avoid repeating recent improvements.
-          - Use exact string replacements.
-          - The old_text must appear exactly once.
-          - Keep the response short.
+          - Do not modify workflows.
+          - Avoid repeating previous improvements.
+          - Modify only the provided file.
+          - Return exact string replacements.
           - Maximum 2 replacements.
-          - Do not return the complete source file.
+          - Keep the response short.
+          - Return JSON only.
 
-          Return JSON containing:
-          title, description, changes.
-
-          Each change contains:
+          Each replacement must contain:
           old_text and new_text.
 
           Recent commits:
@@ -253,6 +246,7 @@ jobs:
 
               except (
                   TimeoutError,
+                  socket.timeout,
                   urllib.error.URLError
               ) as error:
                   print("Connection error:", error)
@@ -280,7 +274,7 @@ jobs:
 
           if reason != "STOP":
               raise SystemExit(
-                  f"Gemini response incomplete: {reason}"
+                  f"Incomplete response: {reason}"
               )
 
           text = "".join(
@@ -291,7 +285,6 @@ jobs:
           )
 
           improvement = json.loads(text)
-
           changes = improvement.get("changes", [])
 
           if not isinstance(changes, list):
@@ -353,10 +346,10 @@ jobs:
               improvement.get("description", "")
           )
 
-          print("Successfully modified:", selected)
+          print("Modified:", selected)
           PY
 
-      - name: Validate changes
+      - name: Validate AI changes
         run: |
           git diff --check
 
@@ -364,44 +357,39 @@ jobs:
           import pathlib
           import subprocess
 
-          result = subprocess.check_output(
-              ["git", "status", "--porcelain"],
+          changed = subprocess.check_output(
+              [
+                  "git",
+                  "diff",
+                  "--name-only",
+                  "--diff-filter=ACMRT"
+              ],
               text=True
-          )
+          ).splitlines()
 
-          changed = []
+          allowed = {
+              ".ts", ".tsx", ".css", ".html"
+          }
 
-          for line in result.splitlines():
-              status = line[:2]
-              name = line[3:]
+          if len(changed) != 1:
+              raise SystemExit(
+                  f"Expected exactly 1 changed file, got {changed}"
+              )
 
+          for name in changed:
               path = pathlib.Path(name)
 
-              if status == "??":
-                  raise SystemExit(
-                      f"Unexpected new file: {name}"
-                  )
-
-              if path.suffix not in (
-                  ".ts", ".tsx", ".css", ".html"
-              ):
+              if path.suffix not in allowed:
                   raise SystemExit(
                       f"Forbidden file: {name}"
                   )
 
               if ".github" in path.parts:
                   raise SystemExit(
-                      "Workflow modification forbidden"
+                      "Workflow modifications forbidden"
                   )
 
-              changed.append(name)
-
-          if len(changed) != 1:
-              raise SystemExit(
-                  "Expected exactly one changed file"
-              )
-
-          print("Validated:", changed[0])
+          print("Validated file:", changed[0])
           PY
 
       - name: Build game
@@ -415,21 +403,24 @@ jobs:
         uses: peter-evans/create-pull-request@v7
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          add-paths: |
+            src/**
+            index.html
           branch: ai/daily-improvement
           delete-branch: true
-          title: "Daily AI Game Improvement"
+          title: "Daily Gemini Game Improvement"
           commit-message: "feat: daily AI game improvement"
           body: |
-            ## Daily AI Improvement
+            ## Autonomous AI Improvement
 
-            Gemini automatically improved Vector Blocks.
+            Google Gemini improved Vector Blocks.
 
             Validation:
-            - Source change validated
+            - Changed files validated
             - Production build passed
             - Vitest passed
 
-            Generated by the daily AI workflow.
+            Generated automatically by GitHub Actions.
 
       - name: Enable automatic merge
         if: steps.pr.outputs.pull-request-number != ''
@@ -439,4 +430,5 @@ jobs:
         run: |
           gh pr merge "$PR_NUMBER" \
             --auto \
-            --squash
+            --squash \
+            --delete-branch
