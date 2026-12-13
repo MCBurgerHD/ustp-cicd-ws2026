@@ -33,7 +33,7 @@ jobs:
       - name: Install dependencies
         run: npm install --no-package-lock
 
-      - name: Generate and apply AI improvement
+      - name: Generate AI improvement
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -47,9 +47,11 @@ jobs:
           import socket
           import time
 
-          root = pathlib.Path(".").resolve()
+          root = pathlib.Path.cwd().resolve()
 
-          if not os.environ.get("GEMINI_API_KEY"):
+          key = os.environ.get("GEMINI_API_KEY")
+
+          if not key:
               raise SystemExit("GEMINI_API_KEY missing")
 
           tracked = subprocess.check_output(
@@ -62,10 +64,7 @@ jobs:
               if not name:
                   continue
 
-              path = root / name
-
-              if not path.is_file():
-                  continue
+              path = pathlib.Path(name)
 
               if ".github" in path.parts:
                   continue
@@ -75,7 +74,10 @@ jobs:
               }:
                   continue
 
-              if path.stat().st_size > 40000:
+              if not path.is_file():
+                  continue
+
+              if path.stat().st_size > 30000:
                   continue
 
               source[name] = path.read_text(
@@ -83,7 +85,7 @@ jobs:
               )
 
           source = dict(
-              list(sorted(source.items()))[:30]
+              list(sorted(source.items()))[:20]
           )
 
           if not source:
@@ -95,40 +97,39 @@ jobs:
           )
 
           prompt = f"""
-          You are a senior TypeScript game developer.
+          You are an expert TypeScript game developer.
 
           Project: Vector Blocks, a Tetris webgame.
 
-          Implement ONE meaningful improvement.
+          Implement exactly ONE meaningful improvement.
 
           Priorities:
-          1. Fix bugs
-          2. Improve gameplay
+          1. Fix gameplay bugs
+          2. Improve controls
           3. Improve animations
-          4. Improve mobile controls
+          4. Improve mobile experience
           5. Improve accessibility
-          6. Optimize performance
+          6. Improve performance
 
-          Rules:
+          Requirements:
           - Preserve existing features.
-          - Keep changes small and focused.
+          - Make small, focused changes.
+          - Avoid repeating recent improvements.
           - Do not change dependencies.
           - Do not modify workflows.
-          - Do not introduce external services.
-          - Avoid repeating previous improvements.
-          - Modify only existing provided files.
+          - Only modify provided files.
           - Return complete updated file contents.
-          - Return JSON only.
+          - Return valid JSON only.
 
           JSON format:
 
           {{
-            "title": "Improvement title",
-            "description": "What changed",
+            "title": "Short improvement title",
+            "description": "Description",
             "files": [
               {{
                 "path": "src/example.ts",
-                "content": "Complete updated content"
+                "content": "Complete updated file content"
               }}
             ]
           }}
@@ -136,7 +137,7 @@ jobs:
           Recent commits:
           {history}
 
-          Source files:
+          Project files:
           {json.dumps(source, ensure_ascii=False)}
           """
 
@@ -166,7 +167,7 @@ jobs:
               data=json.dumps(payload).encode(),
               headers={
                   "Content-Type": "application/json",
-                  "x-goog-api-key": os.environ["GEMINI_API_KEY"]
+                  "x-goog-api-key": key
               }
           )
 
@@ -185,20 +186,19 @@ jobs:
                   ) as response:
                       result = json.load(response)
 
-                  print("Gemini responded!", flush=True)
+                  print("Gemini responded successfully")
                   break
 
-              except urllib.error.HTTPError as e:
-                  body = e.read().decode(
+              except urllib.error.HTTPError as error:
+                  body = error.read().decode(
                       errors="replace"
                   )
 
                   print(
-                      f"HTTP {e.code}: {body[:500]}",
-                      flush=True
+                      f"HTTP {error.code}: {body[:500]}"
                   )
 
-                  if e.code not in {
+                  if error.code not in {
                       429, 500, 502, 503, 504
                   }:
                       raise
@@ -210,8 +210,8 @@ jobs:
                   TimeoutError,
                   socket.timeout,
                   urllib.error.URLError
-              ) as e:
-                  print(str(e), flush=True)
+              ) as error:
+                  print(f"Connection error: {error}")
 
                   if attempt == 3:
                       raise
@@ -238,8 +238,7 @@ jobs:
 
           if finish_reason != "STOP":
               raise SystemExit(
-                  "Incomplete Gemini response: "
-                  + str(finish_reason)
+                  f"Incomplete response: {finish_reason}"
               )
 
           text = "".join(
@@ -251,9 +250,9 @@ jobs:
 
           try:
               improvement = json.loads(text)
-          except json.JSONDecodeError as e:
+          except json.JSONDecodeError as error:
               raise SystemExit(
-                  f"Invalid JSON response: {e}"
+                  f"Invalid JSON: {error}"
               )
 
           changes = improvement.get("files", [])
@@ -263,7 +262,7 @@ jobs:
 
           if not 1 <= len(changes) <= 3:
               raise SystemExit(
-                  "Expected 1 to 3 changed files"
+                  "Expected between 1 and 3 files"
               )
 
           updates = {}
@@ -276,10 +275,10 @@ jobs:
               content = change.get("content")
 
               if not isinstance(name, str):
-                  raise SystemExit("Invalid file path")
+                  raise SystemExit("Invalid path")
 
               if not isinstance(content, str):
-                  raise SystemExit("Invalid file content")
+                  raise SystemExit("Invalid content")
 
               if name not in source:
                   raise SystemExit(
@@ -308,7 +307,9 @@ jobs:
               )
 
           for name, content in updates.items():
-              (root / name).write_text(
+              path = root / name
+
+              path.write_text(
                   content,
                   encoding="utf-8"
               )
@@ -316,6 +317,11 @@ jobs:
           print(
               "Improvement:",
               improvement.get("title", "Game improvement")
+          )
+
+          print(
+              "Description:",
+              improvement.get("description", "")
           )
 
           print(
@@ -361,7 +367,7 @@ jobs:
 
               if ".github" in path.parts:
                   raise SystemExit(
-                      f"Workflow modification forbidden: {name}"
+                      f"Forbidden workflow change: {name}"
                   )
 
               changed.append(name)
@@ -388,12 +394,12 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           branch: ai/daily-improvement
           delete-branch: true
-          title: "Daily Gemini Game Improvement"
+          title: "Daily Game Improvement"
           commit-message: "feat: daily AI game improvement"
           body: |
             ## Autonomous Gemini Improvement
 
-            Gemini generated an improvement for Vector Blocks.
+            Google Gemini improved Vector Blocks.
 
             Validation:
             - Build passed
