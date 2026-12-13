@@ -3,7 +3,6 @@ name: Daily AI Game Developer
 on:
   schedule:
     - cron: "0 3 * * *"
-
   workflow_dispatch:
 
 permissions:
@@ -53,89 +52,83 @@ jobs:
           if not os.environ.get("GEMINI_API_KEY"):
               raise SystemExit("GEMINI_API_KEY missing")
 
-          files = []
+          tracked = subprocess.check_output(
+              ["git", "ls-files", "-z"]
+          ).decode().split("\0")
 
-          for path in root.rglob("*"):
+          source = {}
+
+          for name in tracked:
+              if not name:
+                  continue
+
+              path = root / name
+
               if not path.is_file():
                   continue
 
-              if any(part in path.parts for part in [
-                  ".git", ".github", "node_modules",
-                  "dist", "coverage"
-              ]):
+              if ".github" in path.parts:
                   continue
 
-              if path.suffix not in [
+              if path.suffix not in {
                   ".ts", ".tsx", ".css", ".html"
-              ]:
+              }:
                   continue
 
               if path.stat().st_size > 40000:
                   continue
 
-              files.append(path)
-
-          files = sorted(files)[:30]
-
-          if not files:
-              raise SystemExit("No source files found")
-
-          source = {}
-
-          for path in files:
-              relative = str(path.relative_to(root))
-              source[relative] = path.read_text(
+              source[name] = path.read_text(
                   encoding="utf-8"
               )
 
-          history = subprocess.run(
+          source = dict(
+              list(sorted(source.items()))[:30]
+          )
+
+          if not source:
+              raise SystemExit("No source files found")
+
+          history = subprocess.check_output(
               ["git", "log", "-10", "--oneline"],
-              capture_output=True,
               text=True
-          ).stdout
+          )
 
           prompt = f"""
-          You are an expert TypeScript game developer.
+          You are a senior TypeScript game developer.
 
           Project: Vector Blocks, a Tetris webgame.
 
-          Your task:
           Implement ONE meaningful improvement.
 
           Priorities:
-          1. Fix gameplay bugs
-          2. Improve game mechanics
+          1. Fix bugs
+          2. Improve gameplay
           3. Improve animations
           4. Improve mobile controls
           5. Improve accessibility
           6. Optimize performance
-          7. Improve visual design
 
-          IMPORTANT RULES:
-
-          - Actually modify the game.
-          - Preserve existing functionality.
-          - Keep the improvement small.
+          Rules:
+          - Preserve existing features.
+          - Keep changes small and focused.
           - Do not change dependencies.
-          - Do not modify GitHub workflows.
-          - Do not add external services.
-          - Do not remove existing features.
+          - Do not modify workflows.
+          - Do not introduce external services.
           - Avoid repeating previous improvements.
-          - Only modify files provided below.
-          - Return COMPLETE updated file contents.
-          - Return valid JSON only.
-          - No Markdown.
-          - No explanations outside JSON.
+          - Modify only existing provided files.
+          - Return complete updated file contents.
+          - Return JSON only.
 
-          Required JSON structure:
+          JSON format:
 
           {{
-            "title": "Short improvement title",
-            "description": "What was improved",
+            "title": "Improvement title",
+            "description": "What changed",
             "files": [
               {{
                 "path": "src/example.ts",
-                "content": "Complete updated file content"
+                "content": "Complete updated content"
               }}
             ]
           }}
@@ -143,7 +136,7 @@ jobs:
           Recent commits:
           {history}
 
-          Project files:
+          Source files:
           {json.dumps(source, ensure_ascii=False)}
           """
 
@@ -154,9 +147,13 @@ jobs:
           )
 
           payload = {
-              "contents": [{
-                  "parts": [{"text": prompt}]
-              }],
+              "contents": [
+                  {
+                      "parts": [
+                          {"text": prompt}
+                      ]
+                  }
+              ],
               "generationConfig": {
                   "temperature": 0.2,
                   "maxOutputTokens": 16384,
@@ -201,9 +198,9 @@ jobs:
                       flush=True
                   )
 
-                  if e.code not in [
+                  if e.code not in {
                       429, 500, 502, 503, 504
-                  ]:
+                  }:
                       raise
 
                   if attempt == 3:
@@ -228,19 +225,20 @@ jobs:
 
           if not candidates:
               raise SystemExit(
-                  "Gemini returned no candidates: "
-                  + str(result.get("promptFeedback", {}))
+                  "Gemini returned no candidates"
               )
 
           candidate = candidates[0]
 
-          finish_reason = candidate.get("finishReason")
+          finish_reason = candidate.get(
+              "finishReason"
+          )
 
           print("Finish reason:", finish_reason)
 
           if finish_reason != "STOP":
               raise SystemExit(
-                  "Gemini response incomplete: "
+                  "Incomplete Gemini response: "
                   + str(finish_reason)
               )
 
@@ -258,14 +256,6 @@ jobs:
                   f"Invalid JSON response: {e}"
               )
 
-          title = improvement.get(
-              "title", "AI Game Improvement"
-          )
-
-          description = improvement.get(
-              "description", ""
-          )
-
           changes = improvement.get("files", [])
 
           if not isinstance(changes, list):
@@ -273,16 +263,15 @@ jobs:
 
           if not 1 <= len(changes) <= 3:
               raise SystemExit(
-                  "AI must modify between 1 and 3 files"
+                  "Expected 1 to 3 changed files"
               )
-
-          allowed = {
-              ".ts", ".tsx", ".css", ".html"
-          }
 
           updates = {}
 
           for change in changes:
+              if not isinstance(change, dict):
+                  raise SystemExit("Invalid change entry")
+
               name = change.get("path")
               content = change.get("content")
 
@@ -299,21 +288,17 @@ jobs:
 
               path = (root / name).resolve()
 
-              if (
-                  not path.is_relative_to(root)
-                  or path.suffix not in allowed
-              ):
+              if not path.is_relative_to(root):
                   raise SystemExit(
-                      f"Forbidden path: {name}"
+                      f"Unsafe path: {name}"
                   )
 
               if len(content) > 100000:
                   raise SystemExit(
-                      f"File too large: {name}"
+                      f"Content too large: {name}"
                   )
 
-              if content == source[name]:
-                  continue
+              if content == sourcecontinue
 
               updates[name] = content
 
@@ -328,18 +313,15 @@ jobs:
                   encoding="utf-8"
               )
 
-          pathlib.Path(
-              "/tmp/ai-title.txt"
-          ).write_text(str(title)[:120])
+          print(
+              "Improvement:",
+              improvement.get("title", "Game improvement")
+          )
 
-          pathlib.Path(
-              "/tmp/ai-description.txt"
-          ).write_text(str(description)[:2000])
-
-          print("Improvement:", title)
-          print("Description:", description)
-          print("Modified files:", list(updates))
-
+          print(
+              "Modified files:",
+              list(updates)
+          )
           PY
 
       - name: Validate changed files
@@ -391,12 +373,13 @@ jobs:
           PY
 
       - name: Build game
-        run: npm un tests
+        run: npm run build
+
+      - name: Run tests
         run: npm test -- --run
 
       - name: Check diff
-        run: |
-          git diff --check
+        run: git diff --check
 
       - name: Create Pull Request
         id: pr
@@ -405,17 +388,16 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           branch: ai/daily-improvement
           delete-branch: true
-          title: "Daily Game Improvement"
+          title: "Daily Gemini Game Improvement"
           commit-message: "feat: daily AI game improvement"
           body: |
             ## Autonomous Gemini Improvement
 
-            Google Gemini improved Vector Blocks.
+            Gemini generated an improvement for Vector Blocks.
 
-            ### Validation
-
-            - Build successful
-            - Vitest successful
+            Validation:
+            - Build passed
+            - Vitest passed
             - Changed files validated
 
             Generated automatically by GitHub Actions.
@@ -428,5 +410,4 @@ jobs:
         run: |
           gh pr merge "$PR_NUMBER" \
             --auto \
-            --squash \
-            --delete-branch
+            --squash
