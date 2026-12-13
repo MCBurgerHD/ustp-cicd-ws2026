@@ -33,7 +33,7 @@ jobs:
       - name: Install dependencies
         run: npm install --no-package-lock
 
-      - name: Generate AI improvement
+      - name: Generate and apply improvement
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -44,15 +44,13 @@ jobs:
           import subprocess
           import urllib.request
           import urllib.error
-          import socket
           import time
 
           root = pathlib.Path.cwd().resolve()
-
           key = os.environ.get("GEMINI_API_KEY")
 
           if not key:
-              raise SystemExit("GEMINI_API_KEY missing")
+              raise SystemExit("Missing GEMINI_API_KEY")
 
           tracked = subprocess.check_output(
               ["git", "ls-files", "-z"]
@@ -69,9 +67,9 @@ jobs:
               if ".github" in path.parts:
                   continue
 
-              if path.suffix not in {
+              if path.suffix not in (
                   ".ts", ".tsx", ".css", ".html"
-              }:
+              ):
                   continue
 
               if not path.is_file():
@@ -99,33 +97,34 @@ jobs:
           prompt = f"""
           You are an expert TypeScript game developer.
 
-          Project: Vector Blocks, a Tetris webgame.
+          Project: Vector Blocks, a browser Tetris game.
 
-          Implement exactly ONE meaningful improvement.
+          Implement ONE meaningful improvement.
 
           Priorities:
-          1. Fix gameplay bugs
-          2. Improve controls
+          1. Fix bugs
+          2. Improve gameplay
           3. Improve animations
-          4. Improve mobile experience
+          4. Improve mobile controls
           5. Improve accessibility
           6. Improve performance
 
-          Requirements:
-          - Preserve existing features.
-          - Make small, focused changes.
-          - Avoid repeating recent improvements.
+          Rules:
+          - Preserve existing functionality.
+          - Keep changes small.
           - Do not change dependencies.
           - Do not modify workflows.
-          - Only modify provided files.
+          - Do not add external services.
+          - Avoid repeating previous improvements.
+          - Modify only provided files.
           - Return complete updated file contents.
           - Return valid JSON only.
 
-          JSON format:
+          Required JSON structure:
 
           {{
-            "title": "Short improvement title",
-            "description": "Description",
+            "title": "Improvement title",
+            "description": "What changed",
             "files": [
               {{
                 "path": "src/example.ts",
@@ -173,10 +172,10 @@ jobs:
 
           result = None
 
-          for attempt in range(1, 4):
+          for attempt in range(3):
               try:
                   print(
-                      f"Gemini attempt {attempt}/3",
+                      f"Gemini attempt {attempt + 1}/3",
                       flush=True
                   )
 
@@ -186,7 +185,6 @@ jobs:
                   ) as response:
                       result = json.load(response)
 
-                  print("Gemini responded successfully")
                   break
 
               except urllib.error.HTTPError as error:
@@ -198,25 +196,24 @@ jobs:
                       f"HTTP {error.code}: {body[:500]}"
                   )
 
-                  if error.code not in {
+                  if error.code not in (
                       429, 500, 502, 503, 504
-                  }:
+                  ):
                       raise
 
-                  if attempt == 3:
+                  if attempt == 2:
                       raise
 
               except (
                   TimeoutError,
-                  socket.timeout,
                   urllib.error.URLError
               ) as error:
                   print(f"Connection error: {error}")
 
-                  if attempt == 3:
+                  if attempt == 2:
                       raise
 
-              time.sleep(15 * attempt)
+              time.sleep(15 * (attempt + 1))
 
           if result is None:
               raise SystemExit("Gemini API failed")
@@ -262,7 +259,7 @@ jobs:
 
           if not 1 <= len(changes) <= 3:
               raise SystemExit(
-                  "Expected between 1 and 3 files"
+                  "Expected 1 to 3 changed files"
               )
 
           updates = {}
@@ -275,10 +272,10 @@ jobs:
               content = change.get("content")
 
               if not isinstance(name, str):
-                  raise SystemExit("Invalid path")
+                  raise SystemExit("Invalid file path")
 
               if not isinstance(content, str):
-                  raise SystemExit("Invalid content")
+                  raise SystemExit("Invalid file content")
 
               if name not in source:
                   raise SystemExit(
@@ -289,7 +286,7 @@ jobs:
 
               if not path.is_relative_to(root):
                   raise SystemExit(
-                      f"Unsafe path: {name}"
+                      f"Unsafe file path: {name}"
                   )
 
               if len(content) > 100000:
@@ -297,14 +294,10 @@ jobs:
                       f"Content too large: {name}"
                   )
 
-              if content == sourcecontinue
-
               updates[name] = content
 
           if not updates:
-              raise SystemExit(
-                  "AI returned no actual changes"
-              )
+              raise SystemExit("No updates returned")
 
           for name, content in updates.items():
               path = root / name
@@ -317,11 +310,6 @@ jobs:
           print(
               "Improvement:",
               improvement.get("title", "Game improvement")
-          )
-
-          print(
-              "Description:",
-              improvement.get("description", "")
           )
 
           print(
@@ -352,7 +340,6 @@ jobs:
           for line in result.stdout.splitlines():
               status = line[:2]
               name = line[3:]
-
               path = pathlib.Path(name)
 
               if status == "??":
@@ -367,13 +354,15 @@ jobs:
 
               if ".github" in path.parts:
                   raise SystemExit(
-                      f"Forbidden workflow change: {name}"
+                      f"Workflow modification forbidden: {name}"
                   )
 
               changed.append(name)
 
           if not changed:
-              raise SystemExit("No changes detected")
+              raise SystemExit(
+                  "AI made no actual changes"
+              )
 
           print("Validated changes:", changed)
           PY
