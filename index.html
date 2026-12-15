@@ -53,8 +53,8 @@
           <div class="board-column">
             <div class="board-topline"><span><i class="live-dot"></i> LIVE BOARD</span><span class="board-dimensions">10 × 20</span></div>
             <div class="board-frame">
-              <canvas id="game-canvas" width="300" height="600" aria-label="Tetris board. Use arrow keys to move and rotate pieces."></canvas>
-              <div id="overlay" class="board-overlay" hidden>
+              <canvas id="game-canvas" width="300" height="600" role="img" aria-label="Tetris board. Use arrow keys to move and rotate pieces."></canvas>
+              <div id="overlay" class="board-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="overlay-title">
                 <div class="overlay-card">
                   <span id="overlay-kicker" class="overlay-kicker">PAUSED</span>
                   <strong id="overlay-title">Take a breath.</strong>
