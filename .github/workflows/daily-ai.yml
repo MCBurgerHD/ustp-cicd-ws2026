@@ -3,6 +3,7 @@ name: Daily AI Game Developer
 on:
   schedule:
     - cron: "0 3 * * *"
+
   workflow_dispatch:
 
 permissions:
@@ -45,13 +46,11 @@ jobs:
           import subprocess
           import urllib.request
           import urllib.error
-          import socket
 
-          root = pathlib.Path.cwd().resolve()
           key = os.environ.get("GEMINI_API_KEY")
 
           if not key:
-              raise SystemExit("Missing GEMINI_API_KEY")
+              raise SystemExit("GEMINI_API_KEY missing")
 
           tracked = subprocess.check_output(
               ["git", "ls-files", "-z"]
@@ -65,106 +64,68 @@ jobs:
 
               path = pathlib.Path(name)
 
+              if ".github" in path.parts:
+                  continue
+
               if path.suffix not in (
                   ".ts", ".tsx", ".css", ".html"
               ):
                   continue
 
-              if ".github" in path.parts:
-                  continue
-
               if not path.is_file():
                   continue
 
-              size = path.stat().st_size
-
-              if size < 100 or size > 15000:
-                  continue
-
-              files.append(name)
+              if 100 <= path.stat().st_size <= 10000:
+                  files.append(name)
 
           if not files:
-              raise SystemExit(
-                  "No suitable source files found"
-              )
+              raise SystemExit("No suitable source files")
 
           day = int(time.time() // 86400)
           selected = sorted(files)[day % len(files)]
 
-          path = root / selected
+          path = pathlib.Path(selected)
+          original = path.read_text(encoding="utf-8")
 
-          original = path.read_text(
-              encoding="utf-8"
-          )
-
-          print("Selected file:", selected)
-
-          history = subprocess.check_output(
-              ["git", "log", "-8", "--oneline"],
-              text=True
-          )
+          print("Selected:", selected, flush=True)
 
           prompt = f"""
-          You are an expert TypeScript game developer.
+          Improve this TypeScript Tetris game.
 
-          Project: Vector Blocks, a browser Tetris game.
+          Make ONE small useful improvement.
 
-          Implement ONE meaningful improvement.
-
-          Priorities:
-          1. Fix bugs
-          2. Improve gameplay
-          3. Improve controls
-          4. Improve animations
-          5. Improve accessibility
-          6. Improve performance
-
-          Requirements:
+          Rules:
           - Preserve existing functionality.
-          - Keep changes small and focused.
-          - Do not change dependencies.
+          - Do not add dependencies.
           - Do not add imports.
-          - Do not modify workflows.
-          - Avoid repeating previous improvements.
-          - Modify only the provided file.
-          - Return exact string replacements.
-          - Maximum 2 replacements.
+          - Only modify this file.
+          - Return at most two exact replacements.
           - Keep the response short.
-          - Return JSON only.
 
-          Each replacement must contain:
-          old_text and new_text.
+          File: {selected}
 
-          Recent commits:
-          {history}
-
-          File:
-          {selected}
-
-          Source:
+          Code:
           {original}
+
+          Return JSON with:
+          title, description, changes.
+
+          Each change has:
+          old_text and new_text.
           """
 
           schema = {
               "type": "OBJECT",
               "properties": {
-                  "title": {
-                      "type": "STRING"
-                  },
-                  "description": {
-                      "type": "STRING"
-                  },
+                  "title": {"type": "STRING"},
+                  "description": {"type": "STRING"},
                   "changes": {
                       "type": "ARRAY",
                       "items": {
                           "type": "OBJECT",
                           "properties": {
-                              "old_text": {
-                                  "type": "STRING"
-                              },
-                              "new_text": {
-                                  "type": "STRING"
-                              }
+                              "old_text": {"type": "STRING"},
+                              "new_text": {"type": "STRING"}
                           },
                           "required": [
                               "old_text",
@@ -181,93 +142,89 @@ jobs:
           }
 
           payload = {
-              "contents": [
-                  {
-                      "parts": [
-                          {"text": prompt}
-                      ]
-                  }
-              ],
+              "contents": [{
+                  "parts": [{"text": prompt}]
+              }],
               "generationConfig": {
-                  "maxOutputTokens": 8192,
+                  "maxOutputTokens": 4096,
                   "responseMimeType": "application/json",
                   "responseSchema": schema
               }
           }
 
+          model = "gemini-3.5-flash-lite"
+
           url = (
               "https://generativelanguage.googleapis.com/"
-              "v1beta/models/gemini-3.8-flash:"
-              "generateContent"
-          )
-
-          request = urllib.request.Request(
-              url,
-              data=json.dumps(payload).encode(),
-              headers={
-                  "Content-Type": "application/json",
-                  "x-goog-api-key": key
-              }
+              f"v1beta/models/{model}:generateContent"
           )
 
           result = None
 
-          for attempt in range(3):
+          for attempt in range(1, 4):
+              request = urllib.request.Request(
+                  url,
+                  data=json.dumps(payload).encode(),
+                  headers={
+                      "Content-Type": "application/json",
+                      "x-goog-api-key": key
+                  }
+              )
+
               try:
                   print(
-                      f"Gemini attempt {attempt + 1}/3",
+                      f"API attempt {attempt}/3",
                       flush=True
                   )
 
                   with urllib.request.urlopen(
                       request,
-                      timeout=180
+                      timeout=90
                   ) as response:
                       result = json.load(response)
 
                   break
 
               except urllib.error.HTTPError as error:
-                  message = error.read().decode(
+                  body = error.read().decode(
                       errors="replace"
                   )
 
                   print(
-                      f"HTTP {error.code}: {message[:500]}"
+                      f"HTTP {error.code}: {body[:400]}",
+                      flush=True
                   )
 
                   if error.code not in (
                       500, 502, 503, 504
                   ):
-                      raise
-
-                  if attempt == 2:
-                      raise
+                      raise SystemExit(
+                          f"API error {error.code}"
+                      )
 
               except (
                   TimeoutError,
-                  socket.timeout,
                   urllib.error.URLError
               ) as error:
-                  print("Connection error:", error)
+                  print(
+                      f"Connection error: {error}",
+                      flush=True
+                  )
 
-                  if attempt == 2:
-                      raise
-
-              time.sleep(10 * (attempt + 1))
+              if attempt < 3:
+                  time.sleep(20 * attempt)
 
           if result is None:
-              raise SystemExit("Gemini API failed")
+              raise SystemExit(
+                  "Gemini unavailable after 3 attempts"
+              )
 
           candidates = result.get("candidates", [])
 
           if not candidates:
-              raise SystemExit(
-                  "Gemini returned no candidates"
-              )
+              raise SystemExit("No Gemini response")
 
           candidate = candidates[0]
-
           reason = candidate.get("finishReason")
 
           print("Finish reason:", reason)
@@ -291,13 +248,14 @@ jobs:
               raise SystemExit("Invalid changes")
 
           if not 1 <= len(changes) <= 2:
-              raise SystemExit(
-                  "Expected 1 or 2 replacements"
-              )
+              raise SystemExit("Invalid change count")
 
           updated = original
 
           for change in changes:
+              if not isinstance(change, dict):
+                  raise SystemExit("Invalid change")
+
               old = change.get("old_text")
               new = change.get("new_text")
 
@@ -308,28 +266,20 @@ jobs:
                   raise SystemExit("Invalid new_text")
 
               if not old or old == new:
-                  raise SystemExit(
-                      "Empty or unchanged replacement"
-                  )
+                  raise SystemExit("Invalid replacement")
 
               if updated.count(old) != 1:
                   raise SystemExit(
                       "Replacement target not unique"
                   )
 
-              updated = updated.replace(
-                  old,
-                  new,
-                  1
-              )
+              updated = updated.replace(old, new, 1)
 
           if updated == original:
-              raise SystemExit("No changes generated")
+              raise SystemExit("No changes")
 
           if len(updated) > len(original) + 5000:
-              raise SystemExit(
-                  "Generated change too large"
-              )
+              raise SystemExit("Change too large")
 
           path.write_text(
               updated,
@@ -341,15 +291,10 @@ jobs:
               improvement.get("title", "")
           )
 
-          print(
-              "Description:",
-              improvement.get("description", "")
-          )
-
           print("Modified:", selected)
           PY
 
-      - name: Validate AI changes
+      - name: Validate changes
         run: |
           git diff --check
 
@@ -358,38 +303,26 @@ jobs:
           import subprocess
 
           changed = subprocess.check_output(
-              [
-                  "git",
-                  "diff",
-                  "--name-only",
-                  "--diff-filter=ACMRT"
-              ],
+              ["git", "diff", "--name-only"],
               text=True
           ).splitlines()
 
-          allowed = {
-              ".ts", ".tsx", ".css", ".html"
-          }
-
           if len(changed) != 1:
               raise SystemExit(
-                  f"Expected exactly 1 changed file, got {changed}"
+                  f"Expected one changed file: {changed}"
               )
 
-          for name in changed:
-              path = pathlib.Path(name)
+          path = pathlib.Path(changed[0])
 
-              if path.suffix not in allowed:
-                  raise SystemExit(
-                      f"Forbidden file: {name}"
-                  )
+          if path.suffix not in (
+              ".ts", ".tsx", ".css", ".html"
+          ):
+              raise SystemExit("Forbidden file")
 
-              if ".github" in path.parts:
-                  raise SystemExit(
-                      "Workflow modifications forbidden"
-                  )
+          if ".github" in path.parts:
+              raise SystemExit("Workflow modification")
 
-          print("Validated file:", changed[0])
+          print("Validated:", changed[0])
           PY
 
       - name: Build game
@@ -413,14 +346,12 @@ jobs:
           body: |
             ## Autonomous AI Improvement
 
-            Google Gemini improved Vector Blocks.
+            Gemini improved Vector Blocks.
 
             Validation:
-            - Changed files validated
-            - Production build passed
+            - Build passed
             - Vitest passed
-
-            Generated automatically by GitHub Actions.
+            - Source changes validated
 
       - name: Enable automatic merge
         if: steps.pr.outputs.pull-request-number != ''
