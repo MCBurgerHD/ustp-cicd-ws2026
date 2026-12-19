@@ -66,8 +66,8 @@ export function tryRotate(board: Board, piece: Piece): { matrix: Matrix; offset:
 /** Number of rows the piece can fall before it lands. */
 export function dropDistance(board: Board, piece: Piece): number {
   let distance = 0;
-  while (!collision(board, piece, 0, distance + 1)) distance++;
-  return distance;
+  while (!collision(board, piece, 0, ++distance));
+  return distance - 1;
 }
 
 /** Returns a new board with the piece written into it (cells above the board are ignored). */
