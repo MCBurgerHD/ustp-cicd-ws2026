@@ -270,6 +270,7 @@ describe('scoring and progression', () => {
     expect(levelForLines(9)).toBe(1);
     expect(levelForLines(10)).toBe(2);
     expect(levelForLines(25)).toBe(3);
+    expect(levelForLines(100)).toBe(11);
   });
 
   it('speeds up with level but never below 90ms', () => {
